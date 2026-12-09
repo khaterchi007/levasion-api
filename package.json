@@ -1,0 +1,25 @@
+{
+  "name": "levasion-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "API de prise de commande du bar L'Évasion (menu, commandes, temps réel, SSO admin)",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch --env-file-if-exists=.env src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@fastify/rate-limit": "^11.3.0",
+    "fastify": "^5.12.8",
+    "jose": "^6.3.1",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}

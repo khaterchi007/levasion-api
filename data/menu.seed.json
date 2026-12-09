@@ -1,0 +1,52 @@
+{
+  "_comment": "Menu initial, chargé uniquement si la base est vide. Prix en centimes. Ensuite, le menu se gère depuis la tablette (disponibilité) ou l'API admin.",
+  "categories": [
+    {
+      "id": "chichas",
+      "name": "Chichas",
+      "items": [
+        { "id": "chicha-classique", "name": "Chicha classique", "description": "Tête argile, parfum au choix : menthe, pomme double, raisin…", "price_cents": 1800 },
+        { "id": "chicha-premium", "name": "Chicha premium", "description": "Tabac premium, tête phunnel, mélange du chef", "price_cents": 2400 },
+        { "id": "chicha-fruit", "name": "Tête fruit", "description": "Ananas ou pamplemousse frais", "price_cents": 3000 },
+        { "id": "chicha-recharge", "name": "Recharge / changement de tête", "description": "", "price_cents": 1000 }
+      ]
+    },
+    {
+      "id": "boissons-chaudes",
+      "name": "Boissons chaudes",
+      "items": [
+        { "id": "the-menthe", "name": "Thé à la menthe", "description": "Théière pour 2", "price_cents": 600 },
+        { "id": "cafe", "name": "Café", "description": "", "price_cents": 250 },
+        { "id": "chocolat", "name": "Chocolat chaud", "description": "", "price_cents": 450 }
+      ]
+    },
+    {
+      "id": "softs",
+      "name": "Softs",
+      "items": [
+        { "id": "coca", "name": "Coca-Cola 33cl", "description": "", "price_cents": 400 },
+        { "id": "ice-tea", "name": "Ice Tea 33cl", "description": "", "price_cents": 400 },
+        { "id": "eau", "name": "Eau minérale 50cl", "description": "", "price_cents": 300 },
+        { "id": "red-bull", "name": "Red Bull", "description": "", "price_cents": 550 }
+      ]
+    },
+    {
+      "id": "mocktails",
+      "name": "Cocktails sans alcool",
+      "items": [
+        { "id": "virgin-mojito", "name": "Virgin Mojito", "description": "Menthe, citron vert, sucre de canne, eau gazeuse", "price_cents": 750 },
+        { "id": "evasion", "name": "L'Évasion", "description": "Fruit de la passion, mangue, citron vert", "price_cents": 850 },
+        { "id": "pina-colada", "name": "Virgin Piña Colada", "description": "Ananas, coco", "price_cents": 800 }
+      ]
+    },
+    {
+      "id": "snacks",
+      "name": "Snacks & desserts",
+      "items": [
+        { "id": "assiette-fruits", "name": "Assiette de fruits", "description": "", "price_cents": 900 },
+        { "id": "patisseries", "name": "Pâtisseries orientales", "description": "Assortiment de 4", "price_cents": 700 },
+        { "id": "chips", "name": "Chips", "description": "", "price_cents": 300 }
+      ]
+    }
+  ]
+}
