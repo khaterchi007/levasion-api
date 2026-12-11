@@ -96,14 +96,30 @@ test('parcours complet : commande -> tablette temps réel -> changement de statu
   const list = await req('GET', '/api/admin/orders', null, token);
   assert.equal(list.body.orders.length, 1);
 
-  const upd = await req('PATCH', `/api/admin/orders/${created.body.id}`, { status: 'preparing' }, token);
-  assert.equal(upd.body.status, 'preparing');
+  const upd = await req('PATCH', `/api/admin/orders/${created.body.id}`, { status: 'accepted' }, token);
+  assert.equal(upd.body.status, 'accepted');
   assert.equal(upd.body.handledBy, 'boss@example.com');
 
-  const pub = await req('GET', `/api/orders/${created.body.id}?t=${created.body.token}`);
-  assert.equal(pub.body.status, 'preparing');
+  const pubUrl = `/api/orders/${created.body.id}?t=${created.body.token}`;
+  const pub = await req('GET', pubUrl);
+  assert.equal(pub.body.status, 'accepted');
   assert.equal(pub.body.handledBy, undefined);
   assert.equal((await req('GET', `/api/orders/${created.body.id}?t=wrong`)).status, 404);
+
+  // Servie : toujours visible par le client et toujours active côté tablette (reste à encaisser)
+  await req('PATCH', `/api/admin/orders/${created.body.id}`, { status: 'served' }, token);
+  assert.equal((await req('GET', pubUrl)).body.status, 'served');
+  assert.equal((await req('GET', '/api/admin/orders', null, token)).body.orders.length, 1);
+
+  // Payée : disparaît pour le client et de la liste active ; consultable par le staff via ?status=paid
+  const paid = await req('PATCH', `/api/admin/orders/${created.body.id}`, { status: 'paid' }, token);
+  assert.equal(paid.body.status, 'paid');
+  assert.equal(paid.body.handledBy, 'boss@example.com');
+  assert.equal((await req('GET', pubUrl)).status, 404);
+  assert.equal((await req('GET', '/api/admin/orders', null, token)).body.orders.length, 0);
+  assert.equal((await req('GET', '/api/admin/orders?status=paid', null, token)).body.orders.length, 1);
+
+  assert.equal((await req('PATCH', `/api/admin/orders/${created.body.id}`, { status: 'preparing' }, token)).status, 400);
 });
 
 test('article indisponible non commandable', async () => {

@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, jwtVerify, SignJWT } from 'jose';
+import { getUser, recordLogin } from './db.js';
 
 const GOOGLE_JWKS = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const GOOGLE_ISSUERS = ['https://accounts.google.com', 'accounts.google.com'];
@@ -6,9 +7,9 @@ const SESSION_TTL = '12h';
 
 /**
  * Vérifie un ID token Google (obtenu par l'app tablette via Google Sign-In)
- * et retourne l'email s'il fait partie de la liste blanche ADMIN_EMAILS.
+ * et retourne l'utilisateur s'il est enregistré dans la table users (rôle admin ou staff).
  */
-export async function verifyGoogleIdToken(config, idToken, { jwks = GOOGLE_JWKS } = {}) {
+export async function verifyGoogleIdToken(config, db, idToken, { jwks = GOOGLE_JWKS } = {}) {
   if (!config.googleClientIds.length) throw new AuthError('GOOGLE_CLIENT_IDS non configuré', 500);
   let payload;
   try {
@@ -21,12 +22,15 @@ export async function verifyGoogleIdToken(config, idToken, { jwks = GOOGLE_JWKS 
   }
   const email = String(payload.email ?? '').toLowerCase();
   if (!email || payload.email_verified !== true) throw new AuthError('Email Google non vérifié', 401);
-  if (!config.adminEmails.includes(email)) throw new AuthError(`${email} n'est pas autorisé`, 403);
-  return { email, name: payload.name ?? email, picture: payload.picture ?? null };
+  const user = getUser(db, email);
+  if (!user) throw new AuthError(`${email} n'est pas autorisé`, 403);
+  const name = payload.name ?? email;
+  recordLogin(db, email, name);
+  return { email, name, picture: payload.picture ?? null, role: user.role };
 }
 
 export async function issueSession(config, user) {
-  return new SignJWT({ name: user.name, role: 'admin' })
+  return new SignJWT({ name: user.name, role: user.role })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(user.email)
     .setIssuedAt()
@@ -35,15 +39,17 @@ export async function issueSession(config, user) {
     .sign(new TextEncoder().encode(config.jwtSecret));
 }
 
-export async function verifySession(config, token) {
+/** Retourne { email, name, role } — rôle relu en base à chaque appel : un changement est immédiat. */
+export async function verifySession(config, db, token) {
   try {
     const { payload } = await jwtVerify(token, new TextEncoder().encode(config.jwtSecret), {
       issuer: 'levasion-api',
       algorithms: ['HS256'],
     });
-    // Un admin retiré de ADMIN_EMAILS perd l'accès immédiatement (au prochain redémarrage de l'API).
-    if (!config.adminEmails.includes(String(payload.sub).toLowerCase())) return null;
-    return { email: payload.sub, name: payload.name };
+    // Un utilisateur supprimé de l'équipe perd l'accès immédiatement.
+    const user = getUser(db, String(payload.sub));
+    if (!user) return null;
+    return { email: user.email, name: user.name || payload.name, role: user.role };
   } catch {
     return null;
   }

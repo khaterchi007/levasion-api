@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS orders (
   updated_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS orders_status_idx ON orders(status, created_at);
+CREATE TABLE IF NOT EXISTS users (
+  email          TEXT PRIMARY KEY,
+  name           TEXT NOT NULL DEFAULT '',
+  role           TEXT NOT NULL CHECK (role IN ('admin', 'staff')),
+  created_at     TEXT NOT NULL,
+  last_login_at  TEXT
+);
 CREATE TABLE IF NOT EXISTS order_lines (
   id                INTEGER PRIMARY KEY AUTOINCREMENT,
   order_id          TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
@@ -40,13 +47,22 @@ CREATE TABLE IF NOT EXISTS order_lines (
 );
 `;
 
-export const ORDER_STATUSES = ['new', 'preparing', 'served', 'cancelled'];
-export const ACTIVE_STATUSES = ['new', 'preparing'];
+/**
+ * Cycle de vie d'une commande :
+ *   new (reçue) → accepted (acceptée par un serveur = en préparation) → served (servie) → paid (payée)
+ *   cancelled possible à tout moment avant le paiement.
+ * Une commande payée n'est plus visible par le client (la table peut être réattribuée).
+ */
+export const ORDER_STATUSES = ['new', 'accepted', 'served', 'paid', 'cancelled'];
+/** Commandes à suivre côté tablette : tant qu'elles ne sont ni payées ni annulées. */
+export const ACTIVE_STATUSES = ['new', 'accepted', 'served'];
 
 export function openDb(path, seedFile = new URL('../data/menu.seed.json', import.meta.url)) {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  // Migration : l'ancien statut « preparing » est devenu « accepted »
+  db.exec("UPDATE orders SET status = 'accepted' WHERE status = 'preparing'");
 
   const { n } = db.prepare('SELECT COUNT(*) AS n FROM categories').get();
   if (n === 0 && seedFile) seedMenu(db, JSON.parse(readFileSync(seedFile, 'utf8')));
@@ -185,7 +201,8 @@ export function getOrderPublic(db, id, token) {
   const o = db.prepare('SELECT public_token FROM orders WHERE id = ?').get(id);
   if (!o || o.public_token !== token) return null;
   const { handledBy, ...order } = getOrder(db, id);
-  return order;
+  // Payée = fin de la visite : le client ne la voit plus (un autre client peut s'installer à la table)
+  return order.status === 'paid' ? null : order;
 }
 
 export function listOrders(db, { statuses = ACTIVE_STATUSES, since } = {}) {
@@ -200,10 +217,100 @@ export function listOrders(db, { statuses = ACTIVE_STATUSES, since } = {}) {
     .map((r) => getOrder(db, r.id));
 }
 
+/** handled_by = le serveur qui a accepté la commande (ou, à défaut, le premier qui l'a modifiée). */
 export function setOrderStatus(db, id, status, by) {
   const now = new Date().toISOString();
   const r = db
-    .prepare('UPDATE orders SET status = ?, handled_by = ?, updated_at = ? WHERE id = ?')
-    .run(status, by, now, id);
+    .prepare(
+      `UPDATE orders SET status = ?,
+         handled_by = CASE WHEN ? = 'accepted' THEN ? ELSE COALESCE(handled_by, ?) END,
+         updated_at = ?
+       WHERE id = ?`,
+    )
+    .run(status, status, by, by, now, id);
   return r.changes ? getOrder(db, id) : null;
+}
+
+/**
+ * Suppression définitive (les lignes suivent via ON DELETE CASCADE).
+ * kind 'paid' = commandes payées ; 'all' = toutes les commandes. Retourne le nombre supprimé.
+ */
+export function purgeOrders(db, kind) {
+  const r =
+    kind === 'paid'
+      ? db.prepare("DELETE FROM orders WHERE status = 'paid'").run()
+      : db.prepare('DELETE FROM orders').run();
+  return Number(r.changes);
+}
+
+// ---------------------------------------------------------------- Menu : catégories / suppression
+
+export function createCategory(db, name) {
+  const id = randomUUID();
+  const { pos } = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS pos FROM categories').get();
+  db.prepare('INSERT INTO categories (id, name, position) VALUES (?, ?, ?)').run(id, name, pos);
+  return { id, name, items: [] };
+}
+
+export function renameCategory(db, id, name) {
+  const r = db.prepare('UPDATE categories SET name = ? WHERE id = ?').run(name, id);
+  return r.changes ? { id, name } : null;
+}
+
+/** Retourne 'ok' | 'not_found' | 'not_empty' (on refuse de supprimer une catégorie qui contient des articles). */
+export function deleteCategory(db, id) {
+  if (!db.prepare('SELECT 1 FROM categories WHERE id = ?').get(id)) return 'not_found';
+  if (db.prepare('SELECT 1 FROM items WHERE category_id = ? LIMIT 1').get(id)) return 'not_empty';
+  db.prepare('DELETE FROM categories WHERE id = ?').run(id);
+  return 'ok';
+}
+
+/** Les commandes passées gardent le nom et le prix de l'article (copiés dans order_lines). */
+export function deleteItem(db, id) {
+  return db.prepare('DELETE FROM items WHERE id = ?').run(id).changes > 0;
+}
+
+// ---------------------------------------------------------------- Utilisateurs (rôles)
+
+export const ROLES = ['admin', 'staff'];
+
+const mapUser = (u) => ({ email: u.email, name: u.name, role: u.role, createdAt: u.created_at, lastLoginAt: u.last_login_at });
+
+/** Les emails de ADMIN_EMAILS (variable d'environnement) sont toujours admins : impossible de s'enfermer dehors. */
+export function ensureBootstrapAdmins(db, emails) {
+  const now = new Date().toISOString();
+  const stmt = db.prepare(
+    `INSERT INTO users (email, role, created_at) VALUES (?, 'admin', ?)
+     ON CONFLICT(email) DO UPDATE SET role = 'admin'`,
+  );
+  for (const e of emails) stmt.run(e.toLowerCase(), now);
+}
+
+export function getUser(db, email) {
+  const u = db.prepare('SELECT * FROM users WHERE email = ?').get(String(email).toLowerCase());
+  return u ? mapUser(u) : null;
+}
+
+export function listUsers(db) {
+  return db.prepare("SELECT * FROM users ORDER BY role = 'staff', email").all().map(mapUser);
+}
+
+export function addUser(db, { email, role, name = '' }) {
+  const e = email.trim().toLowerCase();
+  if (getUser(db, e)) return null;
+  db.prepare('INSERT INTO users (email, name, role, created_at) VALUES (?, ?, ?, ?)').run(e, name, role, new Date().toISOString());
+  return getUser(db, e);
+}
+
+export function setUserRole(db, email, role) {
+  const r = db.prepare('UPDATE users SET role = ? WHERE email = ?').run(role, email.toLowerCase());
+  return r.changes ? getUser(db, email) : null;
+}
+
+export function deleteUser(db, email) {
+  return db.prepare('DELETE FROM users WHERE email = ?').run(email.toLowerCase()).changes > 0;
+}
+
+export function recordLogin(db, email, name) {
+  db.prepare('UPDATE users SET name = ?, last_login_at = ? WHERE email = ?').run(name, new Date().toISOString(), email);
 }
